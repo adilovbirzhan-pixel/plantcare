@@ -5,6 +5,13 @@ type Message = { role: 'user' | 'assistant'; content: string }
 type ChatRequest = { plantId?: string; messages?: unknown[] }
 type DeepSeekResponse = { choices?: { message?: { content?: string | null } }[] }
 
+const providerErrors: Partial<Record<number, string>> = {
+  401: 'DeepSeek не принял API-ключ.',
+  402: 'На балансе DeepSeek недостаточно средств для ответа.',
+  403: 'DeepSeek отклонил доступ к API.',
+  429: 'Достигнут лимит запросов к DeepSeek. Попробуйте позже.',
+}
+
 function isMessage(value: unknown): value is Message {
   if (!value || typeof value !== 'object') return false
   const message = value as Partial<Message>
@@ -14,7 +21,7 @@ function isMessage(value: unknown): value is Message {
 }
 
 async function getApiKey() {
-  return await env.SECRET_DEEPSEEK_API_KEY?.get() || env.DEEPSEEK_API_KEY
+  return (await env.SECRET_DEEPSEEK_API_KEY?.get())?.trim() || env.DEEPSEEK_API_KEY?.trim()
 }
 
 export async function GET() {
@@ -54,7 +61,11 @@ export async function POST(request: Request) {
         thinking: { type: 'disabled' },
       }),
     })
-    if (!upstream.ok) return Response.json({ error: 'DeepSeek API временно недоступен. Попробуйте ещё раз.' }, { status: 502 })
+    if (!upstream.ok) {
+      console.error('DeepSeek API response status', upstream.status)
+      const error = providerErrors[upstream.status] ?? 'DeepSeek API временно недоступен. Попробуйте ещё раз.'
+      return Response.json({ error }, { status: 502 })
+    }
 
     const response = await upstream.json() as DeepSeekResponse
     const reply = response.choices?.[0]?.message?.content?.trim()
